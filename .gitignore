@@ -1,0 +1,17 @@
+# Simulink が作るもの
+slprj/
+*.slxc
+*.autosave
+*.asv
+*.bak
+# 実行の結果（スクリプトで作り直せる）
+out/*
+!out/.gitkeep
+# TeX の作業ファイル
+*.aux
+*.log
+*.toc
+*.out
+*.zip
+# 古い資料（内容に誤りがあるので新しい docs/usage_guide を使う）
+docs/usage_report/

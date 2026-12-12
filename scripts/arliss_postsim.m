@@ -1,0 +1,9 @@
+function s = arliss_postsim(out)
+%ARLISS_POSTSIM simraw を本番SDログと同じ列名の table（simlog）にする
+A = out.simraw;
+if ndims(A) == 3, A = squeeze(A).'; end   % [20x1xN] 列ベクトル信号 → N x 20
+s.simlog = array2table(A, 'VariableNames', ...
+    {'timeMs','phase','lat','lng','heading','gyroZ','motorCmd','calibState','hdgErr','x','y','psi', ...
+     'goalState','coneRedRatio','coneX','camAec','contact', ...
+     'altitude','nichrome1On','nichrome2On'});   % 段階⑥：地面からの高さ [m]、ニクロムの通電
+end

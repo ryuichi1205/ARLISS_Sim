@@ -1,0 +1,444 @@
+\documentclass[a4paper,11pt]{ltjsarticle}
+\usepackage{luatexja-fontspec}
+\usepackage{graphicx,booktabs,xcolor,tcolorbox,hyperref,geometry,float,caption,subcaption,tikz,array,enumitem}
+\geometry{margin=20mm}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\tcbuselibrary{skins,breakable}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\definecolor{main}{RGB}{31,78,121}
+\definecolor{accent}{RGB}{200,80,30}
+\newtcolorbox{keypoint}[1][要点]{colback=blue!4,colframe=main,title=#1,breakable,fonttitle=\bfseries}
+\newtcolorbox{caution}[1][注意]{colback=orange!6,colframe=orange!70!black,title=#1,breakable,fonttitle=\bfseries}
+\newtcolorbox{codebox}[1][MATLAB]{colback=gray!5,colframe=gray!60,title=#1,fonttitle=\small\bfseries,left=2mm,right=2mm,top=1mm,bottom=1mm,fontupper=\small}
+\newcommand{\cmd}[1]{\texttt{\textcolor{main}{#1}}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlist{itemsep=1pt,topsep=3pt}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\arraystretch}{1.2}
+\renewcommand{\topfraction}{0.9}\renewcommand{\textfraction}{0.05}\renewcommand{\floatpagefraction}{0.8}
+\begin{document}
+
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[main] (current page.north west) rectangle ([yshift=-38mm]current page.north east);
+  \node[anchor=west,text=white,font=\bfseries\LARGE] at ([xshift=20mm,yshift=-16mm]current page.north west) {ARLISS\_Sim 使い方ガイド};
+  \node[anchor=west,text=white!85!main,font=\large] at ([xshift=20mm,yshift=-27mm]current page.north west) {ARLISS 2026 CanSat 本番再現 Simulink シミュレーション};
+\end{tikzpicture}
+\vspace*{14mm}
+\begin{flushright}\small 2026年12月11日　作成：Yamaguchi\end{flushright}
+
+\begin{keypoint}[まずこれだけ]
+\begin{itemize}
+  \item \textbf{放出から、降下・着地・走行を経て、ゴールのコーンに触れるまで}を 1 回の実行で動かすシミュレーションです。
+  \item 最初に \cmd{startup}、次に \cmd{run\_viz('goal')}。\textbf{2〜3 分}で 3D 画面の動きを確かめられます。
+  \item 全部見せるなら \cmd{run\_viz('flight')}（約 38 分）。数字だけ欲しいなら 3D なしで約 2 分です。
+  \item 3D の視点は \cmd{vizCamMode} で選びます（0 追いかける／1・2 自由に動かす）。
+\end{itemize}
+\end{keypoint}
+
+\section{動かしてみる}
+MATLAB で \texttt{ARLISS\_Sim} のフォルダに移動して、次を打ちます。
+\begin{codebox}[MATLAB]
+\begin{verbatim}
+startup                   % パスを通す（MATLAB を開くたびに 1 回）
+out = run_viz('goal');    % ゴールの 3 m 手前から、3D つきで動かす
+T = out.simlog;           % 結果の表
+\end{verbatim}
+\end{codebox}
+
+\begin{table}[H]
+\centering\small
+\caption{\cmd{run\_viz} の選び方。実時間はこの PC で測った値}\label{tab:viz}
+\begin{tabular}{@{}lL{66mm}ll@{}}
+\toprule
+コマンド & 動く範囲 & sim の中 & 実時間\\
+\midrule
+\cmd{run\_viz('goal')} & ゴール 3 m 手前から接触まで（動作確認用） & 85 秒 & 2〜3 分\\
+\cmd{run\_viz('full')} & 着地点から接触まで。\textbf{降下は演出} & 約 78 分 & 約 26 分\\
+\cmd{run\_viz('flight')} & 放出から接触まで。\textbf{降下も計算}。着地後の待ちは短縮 & 約 89 分 & 約 38 分\\
+\cmd{run\_viz('flight',2)} & 同じ。待ち時間も本番どおり & 約 160 分 & 測っていない\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.50\linewidth]{figures/stage6_drive.png}
+\caption{動かすと出てくる 3D 画面（追いかける視点で走行中）。このほかに地図の窓も開く（図\ref{fig:hud}）。}
+\end{figure}
+
+\section{何が動くか}
+図\ref{fig:flow}の順に進みます。phase はファームウェアの段階の番号で、判断は本番の Pico・ESP32 のコードを移したものです。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  b/.style={draw=main,fill=main!8,rounded corners=2pt,minimum height=13mm,align=center,font=\footnotesize,text width=22mm,inner sep=1mm},
+  arr/.style={-{Stealth[length=2mm]},thick,main},t/.style={font=\scriptsize,text=accent}]
+  \node[b] (a) {\textbf{降下}\\phase 0（WAIT）};
+  \node[b,right=5mm of a] (w) {\textbf{着地・待ち}\\phase 0〜1};
+  \node[b,right=5mm of w] (d) {\textbf{展開}\\phase 2（DEPLOY）};
+  \node[b,right=5mm of d] (e) {\textbf{脱出}\\phase 3（ESCAPE）};
+  \node[b,right=5mm of e] (g) {\textbf{GNSS 走行}\\phase 4};
+  \node[b,right=5mm of g,fill=accent!10,draw=accent] (c) {\textbf{ゴール前}\\phase 5（カメラ）};
+  \foreach \x/\y in {a/w,w/d,d/e,e/g,g/c} \draw[arr] (\x) -- (\y);
+  \node[t,below=1mm of a] {0 秒}; \node[t,below=1mm of w] {445 秒}; \node[t,below=1mm of d] {530 秒};
+  \node[t,below=1mm of e] {539 秒}; \node[t,below=1mm of g] {549 秒}; \node[t,below=1mm of c] {4988〜5354 秒};
+\end{tikzpicture}
+\caption{流れと、それぞれが始まる時刻（\cmd{run\_viz('flight')}。1 回目の開始点と風）。phase 1 は 520 秒から。}\label{fig:flow}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/seq6.png}
+\caption{3D 画面の流れ。左上から順に、降下（上空）→ 降下（着地の直前）→ 着地 → エンベロープ分離 → 分離のあと → 走行。}\label{fig:seq}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\linewidth]{figures/full_track.png}
+\caption{\cmd{run\_viz('flight')} を上から見た動き。ゴールから 4091 m に着地し、ゴールまで走る。}\label{fig:track}
+\end{figure}
+
+\begin{caution}[本物と演出の区別（人に見せるとき）]
+\begin{itemize}
+  \item \textbf{計算}：位置・高さ・phase・ニクロム線の時刻・走行・ゴール前のカメラの判定。
+  \item \textbf{見た目だけ}：エンベロープが外れる動き、スタビライザの伸び、パラシュートの揺れ、地面の起伏。
+  \item \cmd{run\_viz('full')} と \cmd{run\_viz('goal')} では、降下から展開まで全部が演出です。
+\end{itemize}
+\end{caution}
+
+\section{3D 画面と地図の窓}
+\subsection{視点を選ぶ}
+\cmd{run\_viz} の\textbf{前に} \cmd{vizCamMode} を決めます。実行の途中では変えられません（実行ボタンで動かすときは効きません）。
+\begin{codebox}[例：ゴールのそばから、視点を自由に動かして見る]
+\begin{verbatim}
+vizCamMode = 2; out = run_viz('goal');
+vizCamMode = 0;           % 見終わったら、追いかける視点に戻す
+\end{verbatim}
+\end{codebox}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.48\linewidth}
+\centering\small
+\begin{tabular}{@{}clL{34mm}@{}}
+\toprule
+値 & 視点 & 始まる場所\\
+\midrule
+0 & 追いかける & 機体の後ろ上（既定）\\
+1 & 自由 & 開始点のそば\\
+2 & 自由 & ゴールのコーンのそば\\
+\bottomrule
+\end{tabular}
+
+\vspace{4mm}
+\begin{tabular}{@{}ll@{}}
+\toprule
+操作 & 動き\\
+\midrule
+W・S & 前・後ろ\\
+A・D & 左・右\\
+Shift + 上のキー & 速く動く\\
+マウスホイール & 近づく・離れる\\
+右ボタンでドラッグ & まわりを回る\\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}{0.50\linewidth}
+\includegraphics[width=\linewidth]{figures/stage6_freecam.png}
+\end{minipage}
+\caption{左：視点の設定と、自由な視点の操作（操作は MathWorks の説明書 [1][2] による。本資料では未確認）。右：自由な視点で着地点のそばから始めたところ。}\label{fig:cam}
+\end{figure}
+
+\begin{caution}[自由な視点は機体を追いません]
+走行は約 4 km あるので、放っておくと機体は画面から出ていきます。降下から見る \cmd{run\_viz('flight')} では 0 が向いています。
+\end{caution}
+
+\subsection{地図の窓}
+3D 画面と一緒に開きます。ゴール前（phase 5）に入るまでは地図と文字だけ、入るとカメラ画像が出て、地図はゴールのまわりに拡大されます（図\ref{fig:hud}）。
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.66\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/hud_1.png}
+\caption{走行中（phase 4）：地図と文字}
+\end{subfigure}
+
+\vspace{3mm}
+\begin{subfigure}[b]{0.76\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/hud_2.png}
+\caption{ゴール前（phase 5）：カメラ画像も出る}
+\end{subfigure}
+\caption{地図の窓。青い線が GNSS の軌跡（誤差入り）。カメラ画像の緑は、ファームウェアが赤と判定した所。通しの記録を窓に流して撮ったもの。}\label{fig:hud}
+\end{figure}
+
+\section{降下の条件を変える}
+\begin{codebox}[MATLAB]
+\begin{verbatim}
+out = run_viz('flight', flightMode, dropSet, windSet);
+out = run_viz('flight', 1, 2, 2);    % 例：本番 2 回目の開始点と風
+\end{verbatim}
+\end{codebox}
+
+\begin{table}[H]
+\centering\small
+\caption{降下の設定}\label{tab:flight}
+\begin{tabular}{@{}llL{108mm}@{}}
+\toprule
+変数 & 値 & 意味\\
+\midrule
+\texttt{flightMode} & 1 & 短縮。着地後の待ちを短くする（WAIT 520 秒・DESCENT 10 秒。\textbf{本番の設定ではない}）\\
+ & 2 & 本番どおりの時計とタイマー（WAIT 8400 秒・DESCENT 600 秒）\\
+\texttt{dropSet} & 1・2 & 開始点と落ちる速さ（本番 1 回目・2 回目のログから）\\
+\texttt{windSet} & 1・2 & その回のログの風を\textbf{再生}（予測ではない）\\
+ & 3 & 段階③の風（速さは時刻で決まり、高さによらず一定）\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.80\linewidth]{figures/stage6_altitude.png}
+\caption{高さの計算とログの比較。着地点のずれは 1 回目 19 m、2 回目 149 m。2 回目は落ちる速さが途中で変わっており、原因は分かっていない。}\label{fig:alt}
+\end{figure}
+
+\section{3D なしで動かす}
+\subsection{Simulink の実行ボタンで 1 本}\label{sec:run}
+着地点から始まります（降下は入りません）。
+\begin{codebox}[MATLAB]
+\begin{verbatim}
+open_system('ARLISS_Sim')
+goalMode = 1;                       % コーンに触れるまで走らせる
+% ここで Simulink の実行ボタンを押す
+T = arliss_postsim(out).simlog;     % 結果の表
+\end{verbatim}
+\end{codebox}
+
+\begin{table}[H]
+\centering\small
+\caption{実行ボタンの前に決められる変数（決めなければ既定値）}\label{tab:vars}
+\begin{tabular}{@{}l c L{112mm}@{}}
+\toprule
+変数 & 既定 & 意味\\
+\midrule
+\texttt{goalMode} & 0 & 0：phase 5 に入ったら止める／1：コーンに触れるまで\\
+\texttt{vizMode} & 0 & 1：3D 画面も出す（終わったら 0 に戻す）\\
+\texttt{headingMode} & 1 & 1：理想の heading／2：本番ログを再生／3：ずれ・跳びのモデル\\
+\texttt{calibSet} & 0 & 定期較正　0：なし／1：config.h の値／2：600 秒ごと\\
+\texttt{hdgSet}, \texttt{hdgSeed} & 1, 1 & heading の跳びの強さ（1 デバッグ並み／2 本番 1 回目並み）と乱数\\
+\texttt{gnssSeed} & 1 & GNSS の誤差の乱数\\
+\texttt{coneXMode} & 1 & coneX の計算　1：正しい向きの列／2：今のファーム\\
+\texttt{sweepMode} & 1 & 1：SWD を送らない（今のファーム）／2：送る\\
+\texttt{todStartH} & 12.43 & 走行開始の現地時刻 [h]（太陽の位置が変わる）\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{caution}[2 つの落とし穴]
+\begin{itemize}
+  \item \textbf{変数は残ります。}次の実行でも使われるので、戻すときは \cmd{clear goalMode} のように消します。
+  \item \textbf{開始位置 \texttt{X0} は実行ボタンでは変えられません。}押すたびに既定の着地点に戻ります（高さ \texttt{H0} も同じ）。変えるときは \S\ref{sec:batch} のスクリプトで回します。
+\end{itemize}
+\end{caution}
+
+\subsection{条件を変えてまとめて回す}\label{sec:batch}
+\begin{table}[H]
+\centering\small
+\caption{まとめて回すスクリプト}\label{tab:batch}
+\begin{tabular}{@{}L{46mm}L{76mm}L{34mm}@{}}
+\toprule
+コマンド & 何を回すか & 図\\
+\midrule
+\cmd{run\_stage1()} & 走行だけ。理想の heading と本番の heading & \texttt{out/stage1\_*}\\
+\cmd{run\_stage2(N)} & 較正あり・なし × 跳びの強さ、各 N 本 & \texttt{out/stage2\_*}\\
+\cmd{run\_stage3(hours,N)} & 打上げ時刻 × N 本の着地点から（45 本で約 20 分） & \texttt{out/stage3\_*}\\
+\cmd{R = run\_stage4('q1')} & ゴール前 3 m から、時刻 × 太陽の向き & \cmd{plot\_stage4}\\
+\cmd{R = run\_stage4('q2')} & 段階③の終わりの状態からゴール前 & \cmd{plot\_stage4}\\
+\cmd{run\_stage6; plot\_stage6} & 降下つき 4 通り（1 回目の通しは約 2 分） & \texttt{docs/figs/stage6\_*}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{codebox}[条件を決めて 1 本（例：コーンの西 3 m・東向き・18 時から）]
+\begin{verbatim}
+opt = struct('goalMode',1, 'startPhase',5, 'X0',[-3;0;90;0;0], 'todStartH',18);
+%  arliss_sim_input(headingMode, gnssSeed, calibSet, hdgSet, hdgSeed, start, opt)
+in = arliss_sim_input(3, 1, 0, 1, 1, [], opt);
+in = in.setModelParameter('StopTime', '2410');
+T  = sim(in).simlog;
+\end{verbatim}
+\end{codebox}
+\texttt{X0} は \texttt{[東; 北; 向き; 0; 0]}。ゴールが原点で、向きは真方位（北 0°・東 90°）です。
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.46\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/stage3_map.png}
+\caption{\cmd{run\_stage3}：着地点と走行の軌跡}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.52\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/video2.png}
+\caption{\cmd{make\_stage4\_video}：ゴール前を動画に}
+\end{subfigure}
+\caption{まとめて回した結果の例。}\label{fig:batch}
+\end{figure}
+
+\begin{codebox}[ゴール前の 1 本を動画にする]
+\begin{verbatim}
+R = run_stage4('q2', 1, [], 1);
+make_stage4_video(R.runs(1), 'out/my.mp4');
+\end{verbatim}
+\end{codebox}
+
+\section{結果の見方}
+どの方法でも、結果は本番の SD ログと同じ列名の表（\texttt{simlog}、11 ms ごと）になります。
+
+\begin{table}[H]
+\centering\small
+\caption{\texttt{simlog} の列}\label{tab:cols}
+\begin{tabular}{@{}ll@{\hspace{6mm}}ll@{}}
+\toprule
+列 & 中身 & 列 & 中身\\
+\midrule
+\texttt{timeMs} & 時刻 [ms] & \texttt{x}, \texttt{y} & 本当の位置（ゴールが原点。東・北 [m]）\\
+\texttt{phase} & 0〜5（図\ref{fig:flow}） & \texttt{psi} & 本当の向き（真方位 [deg]）\\
+\texttt{lat}, \texttt{lng} & GNSS の測位（誤差入り） & \texttt{altitude} & 地面からの高さ [m]\\
+\texttt{heading} & heading の値 [deg] & \texttt{nichrome1On}, \texttt{2On} & ニクロム線の通電（1 で通電中）\\
+\texttt{hdgErr} & heading のずれ [deg] & \texttt{coneRedRatio} & カメラの赤 [\%]\\
+\texttt{gyroZ} & 角速度 [deg/s] & \texttt{coneX} & 赤の左右位置（$-0.5$ 左〜$+0.5$ 右）\\
+\texttt{motorCmd} & モータ指令の番号 & \texttt{camAec} & 選ばれた露光（$-1$ は自動）\\
+\texttt{calibState} & 定期較正の状態 & \texttt{contact} & 1 = コーンに触れている\\
+\texttt{goalState} & ゴール前の状態（図\ref{fig:goal}） & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[st/.style={draw=accent,fill=accent!8,rounded corners=2pt,minimum height=9mm,align=center,font=\scriptsize,text width=24mm},ar/.style={-{Stealth},accent,thick}]
+  \node[st] (d) {\textbf{0 DETECT}\\赤を探して回る};
+  \node[st,right=4mm of d] (r) {\textbf{1 ROTATE}\\向きを合わせる};
+  \node[st,right=4mm of r] (v) {\textbf{2 DRIVE}\\少しずつ進む};
+  \node[st,right=4mm of v] (c) {\textbf{4 CHARGE}\\赤 20\% で突進};
+  \node[st,right=4mm of c,text width=35mm] (k) {\mbox{\textbf{5 CONTACT\_CHECK}}\\接触を確かめる};
+  \node[st,below=5mm of r,text width=30mm] (g) {\textbf{3 GNSS}\\見失ったら位置で寄る};
+  \draw[ar] (d)--(r); \draw[ar] (r)--(v); \draw[ar] (v)--(c); \draw[ar] (c)--(k);
+  \draw[ar,dashed] (v.south) |- (g.east); \draw[ar,dashed] (g.west) -| (d.south);
+\end{tikzpicture}
+\caption{ゴール前（phase 5）の \texttt{goalState} の移り方。}\label{fig:goal}
+\end{figure}
+
+\begin{codebox}[よく使う見方]
+\begin{verbatim}
+any(T.contact > 0)                               % 1 ならコーンに触れた
+T.timeMs(find(T.altitude <= 0, 1))/1000          % 着地した時刻 [s]（降下つきのとき）
+T.timeMs(find(T.phase >= 5, 1))/1000             % ゴール前に入った時刻 [s]
+plot(T.x, T.y); axis equal                       % 上から見た軌跡
+\end{verbatim}
+\end{codebox}
+
+\section{モデルの中身}
+\texttt{ARLISS\_Sim.slx} は図\ref{fig:loop}の 5 つの部品でできています。計算はすべて \texttt{src/} の MATLAB 関数にあり、Simulink はそれを呼んで線でつないでいます。
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw=main,fill=main!8,rounded corners=3pt,text width=40mm,minimum height=14mm,align=center,font=\small},
+  arr/.style={-{Stealth[length=2.5mm]},thick,main},lab/.style={font=\scriptsize,fill=white,inner sep=1pt}]
+  \node[blk] (fsw) at (0,0) {\textbf{FlightSoftware}\\\scriptsize Pico の判断・11 ms};
+  \node[blk] (pl) at (8.0,0) {\textbf{Plant}\\\scriptsize 降下と、車体・モータ};
+  \node[blk] (sen) at (4.0,2.3) {\textbf{Sensors}\\\scriptsize GNSS・heading};
+  \node[blk,fill=accent!10,draw=accent] (cam) at (4.0,-2.3) {\textbf{Camera}\\\scriptsize ESP32 とカメラ画像};
+  \node[blk,fill=gray!8,draw=gray,text width=32mm] (viz) at (12.8,0) {\textbf{Viz}\\\scriptsize 3D 画面と窓（vizMode が 1 のとき）};
+  \draw[arr] (fsw) -- node[lab]{モータ指令} (pl);
+  \draw[arr] (pl.north) |- node[lab,pos=0.3]{位置・向き} (sen.east);
+  \draw[arr] (pl.south) |- node[lab,pos=0.3]{位置・向き} (cam.east);
+  \draw[arr] (sen.west) -| node[lab,pos=0.7]{測位・heading} (fsw.north);
+  \draw[arr] (cam.west) -| node[lab,pos=0.7]{赤の割合・左右位置} (fsw.south);
+  \draw[arr,gray] (pl) -- (viz);
+\end{tikzpicture}
+\caption{信号の流れ（模式図）。}\label{fig:loop}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.60\linewidth]{figures/model_top.png}
+\caption{実際のモデルの最上位。右下の Viz が 3D 表示（この図では切ってある）。右の太い縦棒で記録をまとめる。}\label{fig:model}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{フォルダの中身}\label{tab:files}
+\begin{tabular}{@{}lL{110mm}@{}}
+\toprule
+場所 & 中身\\
+\midrule
+\texttt{scripts/} & 動かすもの（\texttt{run\_viz}・\texttt{run\_stage1〜6} など）。\texttt{build\_arliss\_sim} はモデルを作り直す\\
+\texttt{params/arliss\_params.m} & ファームの定数・車体・GNSS の誤差\\
+\texttt{src/viz/arliss\_viz\_params.m} & 3D の見た目の設定（視点の位置など）\\
+\texttt{src/camera/arliss\_cam\_params.m} & コーンの寸法・カメラ・日付\\
+\texttt{src/fsw}, \texttt{plant}, \texttt{sensors}, \texttt{descent} & ファーム・車体・センサ・降下の計算\\
+\texttt{data/}, \texttt{out/}, \texttt{docs/} & ログから取り出したデータ／実行の結果／設計メモと図\\
+\texttt{tests/} & テスト（全 151 本）。何か変えたら \cmd{rt('tests')} で確かめる\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{新しいログや写真が来たら}
+合わせ直すスクリプトを回し、出た値をパラメータのファイルに写します（図\ref{fig:calib}は例）。
+
+\begin{table}[H]
+\centering\small
+\caption{合わせ直すスクリプト}\label{tab:calib}
+\begin{tabular}{@{}L{50mm}L{64mm}L{44mm}@{}}
+\toprule
+スクリプト & 合わせるもの & 写す先\\
+\midrule
+\cmd{extract\_descent}, \cmd{fit\_descent} & 降下のログ → 落ちる速さと風 & 自動で書き出される\\
+\cmd{extract\_flight1} & 本番ログ → 走行のデータ & 自動で書き出される\\
+\cmd{fit\_plant}, \cmd{fit\_gnss\_noise} & 車体の速さ・GNSS の誤差 & \texttt{arliss\_params.m}\\
+\cmd{calib\_stage4\_photos}, \cmd{calib\_stage4\_halo} & ゴール前の写真 → カメラ・太陽の輪 & \texttt{arliss\_cam\_params.m}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/stage4_calib.png}
+\caption{\cmd{calib\_stage4\_photos} の出力（一部）。写真とシミュレーションの並べ比べ。}\label{fig:calib}
+\end{figure}
+
+\section{困ったとき・限界}
+\begin{table}[H]
+\centering\small
+\caption{困ったとき}\label{tab:trouble}
+\begin{tabular}{@{}L{62mm}L{100mm}@{}}
+\toprule
+症状 & 対処\\
+\midrule
+\texttt{run\_viz} が見つからない & \texttt{ARLISS\_Sim} のフォルダで \cmd{startup} を実行する\\
+実行ボタンで、ゴール前に止まる & \cmd{goalMode = 1;} にする（既定の 0 は phase 5 で止まる）\\
+3D を出したくないのに出る & \cmd{vizMode = 0;} にする\\
+機体が画面から消えた & 自由な視点になっている。\cmd{vizCamMode = 0;} にして動かし直す\\
+「空中でニクロム線に通電」の警告 & 短縮の設定では着地が間に合わない条件。\texttt{flightMode} を 2 にする\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{caution}[このシミュレーションに入っていないもの・分かっていないもの]
+\begin{itemize}
+  \item 地面は平ら。石・段差・スタックは起きません。日没後の暗さもありません。
+  \item 降下中の機体の揺れ・回転は、計算に入っていません。
+  \item 風はログの再生か一定の風で、予測ではありません。
+  \item 実機でエンベロープが外れるのにかかる時間は分かっていません。
+  \item 次は動かして確かめていません：本番どおりの時計での通し、2 回目の開始点や \texttt{windSet = 3} でのゴールまでの通し、自由な視点のキー操作。
+\end{itemize}
+\end{caution}
+
+\section*{参考}
+\begin{itemize}
+  \item[{[1]}] MathWorks, Navigate in Unreal Engine Environment, \url{https://www.mathworks.com/help/sl3d/navigate-in-unreal-engine-environment.html}（2026年12月8日に検索で参照）
+  \item[{[2]}] MathWorks, Navigate in 3D Environment, \url{https://www.mathworks.com/help/sl3d/navigate-in-3d-environment.html}（同上）
+  \item[{[3]}] プロジェクト内の設計メモ：\texttt{docs/2026-12-*-stage1〜6-*.md}。図はすべて本プロジェクトの出力から作成。
+\end{itemize}
+\end{document}
